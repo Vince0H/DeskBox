@@ -1,0 +1,149 @@
+name: Build DeskBox Installer
+
+# Slim-build pipeline for the desk-organization-only fork.
+#   installer     -> authoritative retail path (Full Native AOT + Inno Setup), produces Setup.exe
+#   compile-only  -> fast restore+build gate used while cutting features out
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: 'Target architecture'
+        required: true
+        type: choice
+        default: 'x64'
+        options:
+          - 'x64'
+          - 'ARM64'
+      mode:
+        description: 'Build depth'
+        required: true
+        type: choice
+        default: 'installer'
+        options:
+          - 'installer'
+          - 'compile-only'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deskbox-slim-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: '1'
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  PYTHONUTF8: '1'
+
+jobs:
+  compile-only:
+    if: ${{ inputs.mode == 'compile-only' }}
+    name: Compile check (${{ inputs.platform }})
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.404
+
+      - name: Setup Rust
+        shell: pwsh
+        run: |
+          rustup show
+          rustup target list --installed
+
+      - name: Restore
+        shell: pwsh
+        run: |
+          dotnet restore .\DeskBox.sln -p:Platform=${{ inputs.platform }} -p:RuntimeIdentifier=win-${{ inputs.platform == 'x64' && 'x64' || 'arm64' }}
+
+      - name: Build
+        shell: pwsh
+        run: |
+          dotnet build .\src\DeskBox\DeskBox.csproj --configuration Release --no-restore `
+            -p:Platform=${{ inputs.platform }} `
+            -p:RuntimeIdentifier=win-${{ inputs.platform == 'x64' && 'x64' || 'arm64' }} `
+            -v:minimal
+
+  installer:
+    if: ${{ inputs.mode == 'installer' }}
+    name: Retail installer (${{ inputs.platform }})
+    runs-on: windows-latest
+    timeout-minutes: 240
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.404
+
+      - name: Report toolchain
+        shell: pwsh
+        run: |
+          dotnet --info | Select-Object -First 20
+          rustup show
+          Write-Host "--- MSVC discovery (required by scripts/rust-arm64-msvc-environment.ps1) ---"
+          .\scripts\rust-arm64-msvc-environment.ps1
+          $toolchain = Get-DeskBoxMsvcEnvironment -Platform '${{ inputs.platform }}'
+          Write-Host "MSVC: $($toolchain.VcToolsVersion) / SDK: $($toolchain.WindowsSdkVersion)"
+          Get-Command ISCC.exe -ErrorAction SilentlyContinue |
+            ForEach-Object { Write-Host "ISCC: $($_.Source)" }
+          if (-not (Get-Command ISCC.exe -ErrorAction SilentlyContinue)) {
+            foreach ($root in @(${env:ProgramFiles(x86)}, $env:ProgramFiles, $env:LOCALAPPDATA)) {
+              $candidate = Join-Path $root 'Inno Setup 6\ISCC.exe'
+              if (Test-Path -LiteralPath $candidate) {
+                $env:PATH = "$env:PATH;$(Split-Path -Parent $candidate)"
+                Write-Host "ISCC added from: $candidate"
+                break
+              }
+            }
+          }
+
+      - name: Verify release version consistency
+        shell: pwsh
+        run: .\scripts\Test-DeskBoxDirectReleaseConsistency.ps1
+
+      - name: Build Full Native AOT payload + Inno installer
+        shell: pwsh
+        run: |
+          .\scripts\build-stage-7c1-distribution.ps1 -Platform '${{ inputs.platform }}'
+
+      - name: Collect build evidence
+        if: always()
+        shell: pwsh
+        run: |
+          $stage = Join-Path $PWD '.artifacts\stage7c1-distribution'
+          foreach ($log in @(
+              (Join-Path $PWD '.artifacts\aot-retail\win-${{ inputs.platform == 'x64' && 'x64' || 'arm64' }}\publish.log'),
+              (Join-Path $stage 'win-${{ inputs.platform == 'x64' && 'x64' || 'arm64' }}\inno-compile.log'))) {
+            if (Test-Path -LiteralPath $log) {
+              New-Item -ItemType Directory -Path evidence -Force | Out-Null
+              Copy-Item -LiteralPath $log -Destination evidence -Force
+            }
+          }
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeskBox-Setup-${{ inputs.platform }}
+          path: |
+            .artifacts/stage7c1-distribution/win-${{ inputs.platform == 'x64' && 'x64' || 'arm64' }}/*.exe
+            .artifacts/stage7c1-distribution/win-${{ inputs.platform == 'x64' && 'x64' || 'arm64' }}/*.sha256
+            .artifacts/stage7c1-distribution/win-${{ inputs.platform == 'x64' && 'x64' || 'arm64' }}/*summary*.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeskBox-BuildLogs-${{ inputs.platform }}
+          path: evidence/
+          if-no-files-found: ignore
+          retention-days: 14
