@@ -642,7 +642,10 @@ $warningCodes = @(
         }
     ) | Sort-Object -Unique
 )
-$allowedWarningCodes = @("CS0108", "CS0169", "CS0414", "CS8601", "CS8602", "WMC1510")
+# CS0649 is the vestigial-field signature of a retired feature: the slim build
+# leaves the App-owned feature-runtime leases unregistered, so those fields hold
+# their default null forever. CS0169/CS0414 above already cover the same family.
+$allowedWarningCodes = @("CS0108", "CS0169", "CS0414", "CS0649", "CS8601", "CS8602", "WMC1510")
 $unexpectedWarningCodes = @($warningCodes | Where-Object { $_ -notin $allowedWarningCodes })
 if ($unexpectedWarningCodes.Count -gt 0) {
     throw "AOT retail publish produced unexpected warning codes: $($unexpectedWarningCodes -join ', ')."
