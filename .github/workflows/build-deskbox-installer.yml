@@ -92,9 +92,21 @@ jobs:
           .\scripts\rust-arm64-msvc-environment.ps1
           $toolchain = Get-DeskBoxMsvcEnvironment -Platform '${{ inputs.platform }}'
           Write-Host "MSVC: $($toolchain.VcToolsVersion) / SDK: $($toolchain.WindowsSdkVersion)"
-          Get-Command ISCC.exe -ErrorAction SilentlyContinue |
-            ForEach-Object { Write-Host "ISCC: $($_.Source)" }
-          if (-not (Get-Command ISCC.exe -ErrorAction SilentlyContinue)) {
+          # Informational only: a probe failure here must not abort the build,
+          # since the retail scripts raise their own precise errors.
+          try {
+            .\scripts\rust-arm64-msvc-environment.ps1
+            $toolchain = Get-DeskBoxMsvcEnvironment -Platform '${{ inputs.platform }}'
+            Write-Host "MSVC toolchain resolved: SDK $($toolchain.WindowsSdkVersion)"
+          }
+          catch {
+            Write-Warning "MSVC probe failed: $($_.Exception.Message)"
+          }
+          $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          if ($iscc) {
+            Write-Host "ISCC: $($iscc.Source)"
+          }
+          else {
             foreach ($root in @(${env:ProgramFiles(x86)}, $env:ProgramFiles, $env:LOCALAPPDATA)) {
               $candidate = Join-Path $root 'Inno Setup 6\ISCC.exe'
               if (Test-Path -LiteralPath $candidate) {
@@ -102,6 +114,9 @@ jobs:
                 Write-Host "ISCC added from: $candidate"
                 break
               }
+            }
+            if (-not (Get-Command ISCC.exe -ErrorAction SilentlyContinue)) {
+              Write-Warning "ISCC.exe not on PATH; installer step will fail."
             }
           }
 
