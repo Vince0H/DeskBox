@@ -210,8 +210,7 @@ public partial class App
             () => RunTrayMenuActionAsync(OpenManagedStorageFromTray),
             () => RunTraySettingsActionAsync(OpenAboutSettingsFromTray),
             () => RunTraySettingsActionAsync(OpenSettingsFromTray),
-            () => RunTrayMenuActionAsync(ExitApplication),
-            () => RunTraySettingsActionAsync(OpenGlobalSearchFromTray));
+            () => RunTrayMenuActionAsync(ExitApplication));
     }
 
     internal static IReadOnlyList<NativeTrayMenuEntry> BuildTrayMenuEntriesCore(
@@ -267,12 +266,6 @@ public partial class App
             "\uE8E5",
             canCreateWidget,
             onMapFolder));
-        entries.Add(NativeTrayMenuEntry.Item(
-            TrayCommandAddFeatureWidget,
-            localization.T("Common.AddFeatureWidget"),
-            "\uE710",
-            isEnabled: true,
-            onAddFeatureWidget));
         entries.Add(NativeTrayMenuEntry.Separator);
         entries.Add(NativeTrayMenuEntry.Item(
             TrayCommandOpenManagedStorage,
