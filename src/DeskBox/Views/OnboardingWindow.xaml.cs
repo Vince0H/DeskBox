@@ -24,7 +24,11 @@ public sealed partial class OnboardingWindow : Window
     private const int MinWindowHeight = 560;
     private const int WindowWorkAreaMargin = 80;
     private const int CompactLayoutThreshold = 860;
-    private const int StepCount = 5;
+    // Slim build: the fifth step was the feature-switch showcase, and Step5Panel
+    // keeps its Collapsed default so it simply never appears. The storage, drop,
+    // interaction and tray steps all describe the desktop-organization flow that
+    // remains, so no renumbering is needed beyond the count.
+    private const int StepCount = 4;
 
     /// <summary>The move/path safety step; skipping is offered only after it.</summary>
     private const int FirstSkippableStep = 2;

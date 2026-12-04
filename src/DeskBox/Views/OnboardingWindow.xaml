@@ -896,7 +896,7 @@
                                         Toggled="Step3DoubleClickToggle_Toggled"/>
                                 </Grid>
                             </Border>
-                            <Border x:Name="Step3SearchHotkeyCard" Style="{StaticResource SettingCard}">
+                            <Border x:Name="Step3SearchHotkeyCard" Style="{StaticResource SettingCard}" Visibility="Collapsed">
                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                                     <StackPanel Spacing="2" VerticalAlignment="Center">
                                         <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
