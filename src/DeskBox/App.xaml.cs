@@ -1634,8 +1634,10 @@ public partial class App : Application
             // of caching. Registration order is the shutdown sweep's reverse
             // disposal order, so it follows the acquisition order above.
             _featureRuntimes = new FeatureRuntimeRegistry(message => Log(message));
-            _todoReminderRuntime = _featureRuntimes.Register(TodoRemindersFeatureRuntimeId,
-                new TodoReminderRuntime(CreateTodoReminderService, () => _todoSettings!.Read()));
+            // Slim build: the three App-owned feature daemons are deliberately left
+            // unregistered. Every consumer already treats a null runtime as "feature
+            // off", so the reminder poller, search shell and clipboard capture loop
+            // never start rather than starting and being hidden.
             _todoSettings = new TodoSettingsCoordinator(
                 SettingsService,
                 enabled => WidgetManager!.SetTodoEnabledAsync(enabled, reveal: enabled),
@@ -1648,16 +1650,8 @@ public partial class App : Application
                 enabled => _searchEngineService?.SetDeskBoxContentSearchEnabled(enabled),
                 action => UiDispatcherQueue.TryEnqueue(() => action()),
                 ex => Log($"[Search] Settings operation failed: {ex}"));
-            // The App-owned search start/stop chain, formalized as the
-            // search feature's runtime lease. The settings coordinator's
-            // enable callback and the shutdown step both go through this
-            // adapter; ad-hoc ensures stay on the idempotent chain below.
-            _searchFeatureRuntime = _featureRuntimes.Register(SearchFeatureRuntimeId,
-                new SearchFeatureRuntime(EnsureSearchFeatureShell, DisposeSearchServices));
-            _clipboardFeatureRuntime = _featureRuntimes.Register(ClipboardFeatureRuntimeId,
-                new ClipboardFeatureRuntime(
-                    StartClipboardFeatureMonitoring,
-                    StopClipboardFeatureMonitoringAsync));
+            // The App-owned search start/stop chain is left unregistered here for the
+            // same reason as the reminder poller above.
             // One restore-actions owner for the process: the settings editor
             // borrows it for delete/download/restore, and the remote list
             // reads route through the same registration, endpoint freeze and
