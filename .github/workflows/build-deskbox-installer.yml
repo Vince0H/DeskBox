@@ -1,8 +1,10 @@
 name: Build DeskBox Installer
 
 # Slim-build pipeline for the desk-organization-only fork.
-#   installer     -> authoritative retail path (Full Native AOT + Inno Setup), produces Setup.exe
-#   compile-only  -> fast restore+build gate used while cutting features out
+#   installer      -> authoritative retail path (AOT audit + retail AOT + runtime smoke + Inno)
+#   installer-fast -> retail AOT + Inno only; skips the redundant audit build and the
+#                     clipboard/agent runtime smoke, which cannot survive feature removal
+#   compile-only   -> fast restore+build gate used while cutting features out
 on:
   workflow_dispatch:
     inputs:
@@ -18,9 +20,10 @@ on:
         description: 'Build depth'
         required: true
         type: choice
-        default: 'installer'
+        default: 'installer-fast'
         options:
           - 'installer'
+          - 'installer-fast'
           - 'compile-only'
 
 permissions:
@@ -50,24 +53,24 @@ jobs:
         with:
           dotnet-version: 10.0.404
 
-      - name: Setup Rust
+      - name: Report toolchain
         shell: pwsh
         run: |
           rustup show
-          rustup target list --installed
+          dotnet --list-sdks
 
       - name: Restore
         shell: pwsh
         run: |
-          dotnet restore .\DeskBox.sln -p:Platform=${{ inputs.platform }} -p:RuntimeIdentifier=win-${{ inputs.platform == 'x64' && 'x64' || 'arm64' }}
+          $rid = if ('${{ inputs.platform }}' -eq 'ARM64') { 'win-arm64' } else { 'win-x64' }
+          dotnet restore .\DeskBox.sln -p:Platform=${{ inputs.platform }} -p:RuntimeIdentifier=$rid
 
       - name: Build
         shell: pwsh
         run: |
+          $rid = if ('${{ inputs.platform }}' -eq 'ARM64') { 'win-arm64' } else { 'win-x64' }
           dotnet build .\src\DeskBox\DeskBox.csproj --configuration Release --no-restore `
-            -p:Platform=${{ inputs.platform }} `
-            -p:RuntimeIdentifier=win-${{ inputs.platform == 'x64' && 'x64' || 'arm64' }} `
-            -v:minimal
+            -p:Platform=${{ inputs.platform }} -p:RuntimeIdentifier=$rid -v:minimal
 
   installer:
     if: ${{ inputs.mode == 'installer' }}
@@ -86,14 +89,9 @@ jobs:
       - name: Report toolchain
         shell: pwsh
         run: |
-          dotnet --info | Select-Object -First 20
+          dotnet --list-sdks
           rustup show
-          Write-Host "--- MSVC discovery (required by scripts/rust-arm64-msvc-environment.ps1) ---"
-          .\scripts\rust-arm64-msvc-environment.ps1
-          $toolchain = Get-DeskBoxMsvcEnvironment -Platform '${{ inputs.platform }}'
-          Write-Host "MSVC: $($toolchain.VcToolsVersion) / SDK: $($toolchain.WindowsSdkVersion)"
-          # Informational only: a probe failure here must not abort the build,
-          # since the retail scripts raise their own precise errors.
+          # Informational only: the retail scripts raise their own precise errors.
           try {
             .\scripts\rust-arm64-msvc-environment.ps1
             $toolchain = Get-DeskBoxMsvcEnvironment -Platform '${{ inputs.platform }}'
@@ -103,22 +101,7 @@ jobs:
             Write-Warning "MSVC probe failed: $($_.Exception.Message)"
           }
           $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
-          if ($iscc) {
-            Write-Host "ISCC: $($iscc.Source)"
-          }
-          else {
-            foreach ($root in @(${env:ProgramFiles(x86)}, $env:ProgramFiles, $env:LOCALAPPDATA)) {
-              $candidate = Join-Path $root 'Inno Setup 6\ISCC.exe'
-              if (Test-Path -LiteralPath $candidate) {
-                $env:PATH = "$env:PATH;$(Split-Path -Parent $candidate)"
-                Write-Host "ISCC added from: $candidate"
-                break
-              }
-            }
-            if (-not (Get-Command ISCC.exe -ErrorAction SilentlyContinue)) {
-              Write-Warning "ISCC.exe not on PATH; installer step will fail."
-            }
-          }
+          if ($iscc) { Write-Host "ISCC: $($iscc.Source)" } else { Write-Warning "ISCC.exe not on PATH." }
 
       - name: Verify release version consistency
         shell: pwsh
@@ -129,36 +112,110 @@ jobs:
         run: |
           .\scripts\build-stage-7c1-distribution.ps1 -Platform '${{ inputs.platform }}'
 
-      - name: Collect build evidence
-        if: always()
-        shell: pwsh
-        run: |
-          $stage = Join-Path $PWD '.artifacts\stage7c1-distribution'
-          foreach ($log in @(
-              (Join-Path $PWD '.artifacts\aot-retail\win-${{ inputs.platform == 'x64' && 'x64' || 'arm64' }}\publish.log'),
-              (Join-Path $stage 'win-${{ inputs.platform == 'x64' && 'x64' || 'arm64' }}\inno-compile.log'))) {
-            if (Test-Path -LiteralPath $log) {
-              New-Item -ItemType Directory -Path evidence -Force | Out-Null
-              Copy-Item -LiteralPath $log -Destination evidence -Force
-            }
-          }
-
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
           name: DeskBox-Setup-${{ inputs.platform }}
           path: |
-            .artifacts/stage7c1-distribution/win-${{ inputs.platform == 'x64' && 'x64' || 'arm64' }}/*.exe
-            .artifacts/stage7c1-distribution/win-${{ inputs.platform == 'x64' && 'x64' || 'arm64' }}/*.sha256
-            .artifacts/stage7c1-distribution/win-${{ inputs.platform == 'x64' && 'x64' || 'arm64' }}/*summary*.json
+            .artifacts/stage7c1-distribution/**/direct-installer/*.exe
+            .artifacts/stage7c1-distribution/**/*.sha256
+            .artifacts/stage7c1-distribution/**/*summary*.json
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload build logs
-        if: always()
+      - name: Upload build logs on failure
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: DeskBox-BuildLogs-${{ inputs.platform }}
-          path: evidence/
+          path: .artifacts/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  installer-fast:
+    if: ${{ inputs.mode == 'installer-fast' }}
+    name: Fast retail installer (${{ inputs.platform }})
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.404
+
+      - name: Publish the Full Native AOT retail payload
+        shell: pwsh
+        run: |
+          .\scripts\publish-aot-retail.ps1 -Platform '${{ inputs.platform }}'
+
+      - name: Compile the Inno Setup installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $platform = '${{ inputs.platform }}'
+          $rid = if ($platform -eq 'ARM64') { 'win-arm64' } else { 'win-x64' }
+          $segment = if ($platform -eq 'ARM64') { 'arm64' } else { 'x64' }
+          $repoRoot = $PWD.Path
+          $publishDir = Join-Path $repoRoot ".artifacts\aot-retail\$rid\publish"
+          if (-not (Test-Path -LiteralPath $publishDir -PathType Container)) {
+            throw "AOT retail publish directory is missing: '$publishDir'."
+          }
+          $outDir = Join-Path $repoRoot ".artifacts\slim-installer\$rid"
+          New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+
+          $iss = Join-Path $repoRoot 'installer\DeskBox.iss'
+          if ($platform -eq 'ARM64') {
+            $iss = Join-Path $repoRoot 'installer\DeskBox.arm64.iss'
+          }
+          $issText = Get-Content -LiteralPath $iss -Raw
+          $baseName = [regex]::Match($issText, '(?m)^\s*#define\s+MyAppOutputBaseName\s+"([^"]+)"').Groups[1].Value
+          $version = [regex]::Match($issText, '(?m)^\s*#define\s+MyAppVersion\s+"([^"]+)"').Groups[1].Value
+          if ([string]::IsNullOrWhiteSpace($baseName) -or [string]::IsNullOrWhiteSpace($version)) {
+            throw 'Could not read MyAppOutputBaseName / MyAppVersion from the Inno script.'
+          }
+          $exeName = '{0}_{1}_{2}' -f $baseName, $version, $segment
+
+          $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            foreach ($root in @(${env:ProgramFiles(x86)}, $env:ProgramFiles, $env:LOCALAPPDATA)) {
+              $candidate = Join-Path $root 'Inno Setup 6\ISCC.exe'
+              if (Test-Path -LiteralPath $candidate) { $iscc = $candidate; break }
+            }
+          }
+          if (-not $iscc) { throw 'ISCC.exe was not found on the runner.' }
+          $isccPath = if ($iscc.Source) { $iscc.Source } else { $iscc }
+
+          & $isccPath /Qp "/DDeskBoxNativeAot=1" "/DDeskBoxBundledRuntime=1" `
+            "/DMyAppReleaseDir=$publishDir" "/F$exeName" "/O$outDir" $iss 2>&1 | Tee-Object (Join-Path $outDir 'inno-compile.log')
+          if ($LASTEXITCODE -ne 0) {
+            throw "ISCC failed with exit $LASTEXITCODE. See inno-compile.log."
+          }
+          $installer = Join-Path $outDir "$exeName.exe"
+          if (-not (Test-Path -LiteralPath $installer)) { throw "Installer not produced: '$installer'." }
+          (Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash.ToLower() |
+            Set-Content -LiteralPath "$installer.sha256" -Encoding ascii -NoNewline
+          Get-ChildItem -LiteralPath $outDir | Format-Table Name, Length
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeskBox-Slim-Setup-${{ inputs.platform }}
+          path: .artifacts/slim-installer/**/*.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload checksum and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeskBox-Slim-Evidence-${{ inputs.platform }}
+          path: |
+            .artifacts/slim-installer/**/*.sha256
+            .artifacts/slim-installer/**/*.log
+            .artifacts/aot-retail/**/summary.json
+            .artifacts/aot-retail/**/publish.log
           if-no-files-found: ignore
           retention-days: 14
