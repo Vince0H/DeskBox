@@ -30,7 +30,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: deskbox-slim-${{ github.ref }}
+  # Mode must be part of the group: compile-only and installer runs are meant to
+  # execute side by side, and a shared group cancels the older one.
+  group: deskbox-slim-${{ github.ref }}-${{ inputs.mode }}
   cancel-in-progress: true
 
 env:
