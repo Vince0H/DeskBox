@@ -299,30 +299,6 @@
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem
-                    x:Name="FeatureWidgetsNavItem"
-                    Tag="FeatureWidgets"
-                    svc:Localized.Key="Settings.Nav.FeatureWidgets">
-                    <NavigationViewItem.Icon>
-                        <ImageIcon Style="{StaticResource SettingsNavImageIconStyle}">
-                            <ImageIcon.Source>
-                                <media:SvgImageSource UriSource="ms-appx:///Assets/SettingsNavIcons/feature-widgets.svg" />
-                            </ImageIcon.Source>
-                        </ImageIcon>
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem
-                    x:Name="SearchNavItem"
-                    Tag="SearchSettings"
-                    svc:Localized.Key="Settings.Search.Title">
-                    <NavigationViewItem.Icon>
-                        <ImageIcon Style="{StaticResource SettingsNavImageIconStyle}">
-                            <ImageIcon.Source>
-                                <media:SvgImageSource UriSource="ms-appx:///Assets/SettingsNavIcons/search.svg" />
-                            </ImageIcon.Source>
-                        </ImageIcon>
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem
                     x:Name="MaintenanceNavItem"
                     Tag="Maintenance"
                     svc:Localized.Key="Settings.Nav.Maintenance">

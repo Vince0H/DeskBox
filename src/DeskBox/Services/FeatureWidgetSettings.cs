@@ -26,6 +26,14 @@ public static class FeatureWidgetSettings
 
     public static bool IsEnabled(AppSettings settings, WidgetKind kind)
     {
+        // A settings.json carried over from the full build still mirrors these
+        // booleans, so read the descriptor inventory first: an unlisted kind has
+        // no feature to enable regardless of what the file claims.
+        if (!IsFeatureWidget(kind))
+        {
+            return false;
+        }
+
         EnsureStateBag(settings);
 
         if (TryGetStoredState(settings, kind, out bool enabled))
